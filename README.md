@@ -79,7 +79,8 @@ docker compose -f docker-compose.server.yml up -d
 ```
 
 The server stack needs `COMPOSE_SERVER_DOMAIN`. Set it in `.env` on the server.
-On the server, `.docker/data/elasticsearch` must be writable for UID 1000.
+On the server, a `pre_start` hook makes `.docker/data/elasticsearch` writable for Elasticsearch (UID 1000).
+The hook needs Docker Compose 5.3.0 or later.
 
 ## Deletion of old indices (cron)
 

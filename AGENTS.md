@@ -86,6 +86,7 @@ Old `bibbox-syslog-*` indices can be in Elasticsearch. Curator deletes them afte
 |Elasticsearch data|Named volume `elasticsearch-data`|`.docker/data/elasticsearch`|
 |`SERVER_PUBLICBASEURL` in Kibana|Not set|`https://${COMPOSE_SERVER_DOMAIN}`|
 |`restart`|Not set|`unless-stopped` (not on `curator`)|
+|`pre_start` hook on `elasticsearch`|None|`chown 1000:1000` on the data directory, as `root`|
 
 All other items are the same in the two files.
 
@@ -133,7 +134,7 @@ If the variable is not set, each `docker compose` command stops with an error. T
 - **Indices**: Use one index for each day with the suffix `%{+YYYY.MM.dd}`. The Curator `timestring` (`%Y.%m.%d`) must agree with this suffix.
 - **New index prefix**: Add a condition to the Logstash output and a `delete_indices` action to `.docker/curator/delete.yml`.
 - **Retention time**: The three actions in `delete.yml` each have `unit_count: 30`. Change all three together.
-- **Init steps**: Use a `pre_start` hook on the service. Do not add a separate setup container. `pre_start` needs Compose 5.3.0 or later. No service uses a hook at this time.
+- **Init steps**: Use a `pre_start` hook on the service. Do not add a separate setup container. `pre_start` needs Compose 5.3.0 or later. Only `elasticsearch` in the server stack uses a hook at this time.
 - **Volumes**: Mount configuration read-only (`:ro`).
 
 ## Important Files
@@ -158,7 +159,7 @@ If the variable is not set, each `docker compose` command stops with an error. T
 `COMPOSE_SERVER_DOMAIN` is necessary for the server stack. The repository does not set it. Set it in `.env` on the server.
 All commands with `docker-compose.server.yml` stop with an error without it. This includes the Curator cron job.
 
-On the server, `.docker/data/elasticsearch` must be writable for UID 1000.
+On the server, the `pre_start` hook of `elasticsearch` sets the owner of `.docker/data/elasticsearch` to UID 1000.
 
 The compose files have no `-metrics` router for `/cron-metrics`. The ITK Dev template has one, but this stack has no such location.
 Do not add the router again, because it bypasses the basic authentication.

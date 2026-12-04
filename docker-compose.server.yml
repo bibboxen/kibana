@@ -41,8 +41,11 @@ services:
     networks:
       - app
     volumes:
-      # The directory must be writable for UID 1000.
+      # Elasticsearch runs with UID 1000. The pre_start hook sets the owner.
       - ./.docker/data/elasticsearch:/usr/share/elasticsearch/data
+    pre_start:
+      - command: chown 1000:1000 /usr/share/elasticsearch/data
+        user: root
     environment:
       discovery.type: single-node
       cluster.max_shards_per_node: 2000
