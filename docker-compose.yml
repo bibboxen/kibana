@@ -21,8 +21,6 @@ services:
       - "8080"
     volumes:
       - ./.docker/templates:/etc/nginx/templates:ro
-      # Create the file with: htpasswd -c .htpasswd <user>
-      - ./.htpasswd:/etc/nginx/.htpasswd:ro
     environment:
       NGINX_KIBANA_SERVICE: ${COMPOSE_PROJECT_NAME:?}-kibana-1:5601
       NGINX_PORT: 8080
@@ -32,11 +30,10 @@ services:
       - "traefik.docker.network=frontend"
       - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}.rule=Host(`${COMPOSE_DOMAIN:?}`)"
       # HTTPS config - enable redirect from :80 to :443
-      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}.middlewares=redirect-to-https"
+      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}.middlewares=redirect-to-https,${COMPOSE_PROJECT_NAME:?}-auth"
       - "traefik.http.middlewares.redirect-to-https.redirectscheme.scheme=https"
-      # Cron-metrics protection.
-      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-metrics.rule=Host(`${COMPOSE_DOMAIN:?}`) && PathPrefix(`/cron-metrics`) "
-      - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-metrics.middlewares=ITKMetricsAuth@file"
+      # Basic authentication. Create a user with: htpasswd -nB <user>
+      - "traefik.http.middlewares.${COMPOSE_PROJECT_NAME:?}-auth.basicauth.users=${BASIC_AUTH_USERS:?}"
 
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:${ELASTIC_VERSION:?}
@@ -47,7 +44,7 @@ services:
     environment:
       discovery.type: single-node
       cluster.max_shards_per_node: 2000
-      # No login in Kibana. The basic authentication in nginx protects the site.
+      # No login in Kibana. The basic authentication in Traefik protects the site.
       xpack.security.enabled: "false"
       ES_JAVA_OPTS: -Xms1g -Xmx1g
 

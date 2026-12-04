@@ -48,17 +48,16 @@ cron job on the host -> curator (one run) -> elasticsearch:9200
 
 Logstash merges `bibbox.conf` and `syslog.conf` into one pipeline.
 The filter and the outputs of each file apply to all events.
-Thus each output must have a condition on `[type]` or `[logtype]`.
+Thus each output must have a condition on `[type]`.
 
 |Input|Condition|Index|
 |---|---|---|
-|TCP 28777|`[logtype] != "syslog"` and `[type] == "fbs"`|`fbs-%{+YYYY.MM.dd}`|
-|TCP 28777|`[logtype] != "syslog"`, all other types|`bibbox-%{type}-%{+YYYY.MM.dd}`|
+|TCP 28777|`[type] == "fbs"`|`fbs-%{+YYYY.MM.dd}`|
+|TCP 28777|All other types, but not `syslog`|`bibbox-%{type}-%{+YYYY.MM.dd}`|
 |Syslog 28778|`[type] == "syslog"`|`syslog-%{+YYYY.MM.dd}`|
 
-Syslog events have `type` set to `syslog`, but they have no `logtype` field.
-They also agree with the `bibbox-%{type}` condition, so Logstash writes them to `bibbox-syslog-*` too.
-The comment in `.docker/curator/delete.yml` refers to these indices.
+The outputs in `bibbox.conf` have the condition `[type] != "syslog"`, so Logstash stores each syslog event one time.
+Old `bibbox-syslog-*` indices can be in Elasticsearch. Curator deletes them after 30 days.
 
 `PIPELINE_ECS_COMPATIBILITY: disabled` keeps the old field names, such as `host` and `program`.
 
@@ -66,7 +65,10 @@ The comment in `.docker/curator/delete.yml` refers to these indices.
 
 - Elasticsearch has `xpack.security.enabled: "false"`. Kibana then shows no login page.
 - Kibana 9 has no separate security switch. It follows the Elasticsearch setting.
-- nginx protects the site with basic authentication (`auth_basic`) from the `.htpasswd` file.
+- Traefik protects the site with basic authentication. The `<project>-auth` middleware (`basicauth.users`) is in the `nginx` labels.
+- The users come from the `BASIC_AUTH_USERS` variable. The format is `<user>:<hash>`, with a comma between two users.
+- nginx has no authentication. A request that does not go through Traefik gets no login prompt.
+  The local stack publishes port 8080 of nginx, so that port gives access without a login.
 - Elasticsearch has no authentication. Each container on the `app` network can read and write all data.
 - Do not publish port 9200. Do not attach `elasticsearch` or `kibana` to the `frontend` network.
 - Logstash, Kibana, and Curator connect to Elasticsearch without credentials. The stack uses no passwords in environment variables.
@@ -100,10 +102,9 @@ The repository has no build step, no lint step, no scripts, and no package manag
 
 ```sh
 docker network create frontend              # Only if the Traefik setup did not create the network
-htpasswd -c .htpasswd <user>                # Necessary before the first start
-chmod 644 .htpasswd                         # nginx reads the file as UID 101
-docker compose up -d                        # Start the local stack
-docker compose port nginx 8080              # Show the random host port
+htpasswd -nB <user>                         # Make the value for BASIC_AUTH_USERS
+docker compose --env-file .env --env-file .env.local up -d   # Start the local stack
+docker compose port nginx 8080              # Show the random host port (no login on this port)
 docker compose logs -f nginx
 docker compose down
 
@@ -112,8 +113,9 @@ docker compose -f docker-compose.server.yml up -d
 docker compose -f docker-compose.server.yml run --rm curator
 ```
 
-Create `.htpasswd` before the first start.
-If the file is missing, Docker creates a directory with that name and the basic authentication does not work.
+Set `BASIC_AUTH_USERS` before the first start: in `.env.local` for the local stack and in `.env` on the server.
+Put the value in single quotes, because the hash contains `$` characters.
+If the variable is not set, each `docker compose` command stops with an error. This includes the Curator cron job.
 
 ## Code Conventions & Common Patterns
 
@@ -122,7 +124,7 @@ If the file is missing, Docker creates a directory with that name and the basic 
 - **Server-only services**: Put them in `docker-compose.server.override.yml`. The file does not exist at this time. See the RabbitMQ example in `.docker/data/README.md`.
 - **Required variables**: Use `${VAR:?}` in compose files. A variable that is not set then stops the parse with an error.
 - **Elastic version**: All Elastic images use `${ELASTIC_VERSION:?}`. Change the version only in `.env`.
-- **Names**: Use `${COMPOSE_PROJECT_NAME}` as the prefix for Traefik routers (`-http`, `-metrics`) and for container hosts (`${COMPOSE_PROJECT_NAME}-<service>-1:<port>`).
+- **Names**: Use `${COMPOSE_PROJECT_NAME}` as the prefix for Traefik routers (`-http`) and middlewares (`-auth`), and for container hosts (`${COMPOSE_PROJECT_NAME}-<service>-1:<port>`).
 - **Traefik labels**: Each exposed service sets `traefik.enable=true` and `traefik.docker.network=frontend`. Each exposed service redirects HTTP to HTTPS with the `redirect-to-https` middleware.
 - **nginx configuration**: Set values with `NGINX_*` environment variables in the compose files. Refer to them as `${NGINX_*}` in the template. Do not write fixed hosts or ports in the template.
 - **nginx variables**: `${UPPER_CASE}` is a template variable. `$lower_case` is an nginx runtime variable.
@@ -139,8 +141,7 @@ If the file is missing, Docker creates a directory with that name and the basic 
 - `docker-compose.yml`: local stack.
 - `docker-compose.server.yml`: server stack.
 - `.env`: `COMPOSE_PROJECT_NAME`, `COMPOSE_DOMAIN` (`bibbox-kibana.local.itkdev.dk`), and `ELASTIC_VERSION` (`9.2.0`). The file is in Git. Do not put secrets in it.
-- `.htpasswd`: users for the basic authentication in nginx. Git ignores the file. Create it on each host.
-- `.gitignore`: ignores `.htpasswd` and `.env.local`. Compose does not read `.env.local` automatically.
+- `.env.local`: local values such as `BASIC_AUTH_USERS`. Git ignores the file. Compose reads it only with `--env-file`.
 - `.docker/templates/default.conf.template`: nginx upstream and server block.
   It trusts `X-Forwarded-For` from `172.16.0.0/16` and `192.168.39.0/24`.
 - `.docker/nginx.conf`: main nginx configuration. Only the server stack uses it.
@@ -159,17 +160,17 @@ All commands with `docker-compose.server.yml` stop with an error without it. Thi
 
 On the server, `.docker/data/elasticsearch` must be writable for UID 1000.
 
-The `nginx` labels contain a `-metrics` router for `/cron-metrics` from the template.
-The nginx template has no `/cron-metrics` location, so Kibana gets these requests.
+The compose files have no `-metrics` router for `/cron-metrics`. The ITK Dev template has one, but this stack has no such location.
+Do not add the router again, because it bypasses the basic authentication.
 
 ## Runtime/Tooling Preferences
 
 - Docker with the Compose v2 plugin (`docker compose`).
-- An external Traefik instance on the `frontend` network. It supplies the `web` and `websecure` entrypoints and the `ITKMetricsAuth@file` middleware.
+- An external Traefik instance on the `frontend` network. It supplies the `web` and `websecure` entrypoints.
 - Images: `nginx/nginx-unprivileged:alpine` (no version pin), the Elastic images at `ELASTIC_VERSION`, and `untergeek/curator:9.0.0`.
 - The Curator version has a fixed value in the two compose files. Examine it when you change `ELASTIC_VERSION`.
 - Elasticsearch is a single node with a 1 GB heap and `cluster.max_shards_per_node: 2000`. Logstash uses a 512 MB heap.
-- The `htpasswd` command is necessary on the host (package `apache2-utils`).
+- The `htpasswd` command is necessary to make a user hash (package `apache2-utils`).
 - No Node, PHP, or other language runtime is necessary on the host.
 
 ## Testing & QA
@@ -179,18 +180,17 @@ The repository has no tests, no linters, no CI, and no Git hooks. It has no cove
 Do these checks manually after each change:
 
 ```sh
-docker compose config -q
-COMPOSE_SERVER_DOMAIN=example.org docker compose -f docker-compose.server.yml config -q
+BASIC_AUTH_USERS=x docker compose config -q
+BASIC_AUTH_USERS=x COMPOSE_SERVER_DOMAIN=example.org docker compose -f docker-compose.server.yml config -q
 ```
 
 `docker compose run --rm --no-deps nginx nginx -t` does not pass, because the upstream host does not resolve.
-Start the stack and test through nginx:
+Start the stack and test through Traefik:
 
 ```sh
-docker compose up -d
-PORT=$(docker compose port nginx 8080 | cut -d: -f2)
-curl -s -o /dev/null -w '%{http_code}\n' localhost:$PORT/api/status                       # 401
-curl -s -o /dev/null -w '%{http_code}\n' -u <user>:<password> localhost:$PORT/api/status  # 200 when Kibana is ready
+docker compose --env-file .env --env-file .env.local up -d
+curl -sk -o /dev/null -w '%{http_code}\n' https://bibbox-kibana.local.itkdev.dk/api/status                       # 401
+curl -sk -o /dev/null -w '%{http_code}\n' -u <user>:<password> https://bibbox-kibana.local.itkdev.dk/api/status  # 200 when Kibana is ready
 docker compose logs logstash | grep 'Pipelines running'
 ```
 

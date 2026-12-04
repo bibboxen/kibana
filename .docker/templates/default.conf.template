@@ -15,9 +15,6 @@ server {
     real_ip_header X-Forwarded-For;
 
     location / {
-        auth_basic "Restricted Access";
-        auth_basic_user_file /etc/nginx/.htpasswd;
-
         proxy_pass http://kibana;
         proxy_redirect off;
         proxy_buffering off;

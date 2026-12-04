@@ -22,7 +22,7 @@ actions:
     action: delete_indices
     description: >-
       Delete bibbox indices older than 30 days (based on index name).
-      The prefix includes the bibbox-syslog- indices.
+      The prefix includes the old bibbox-syslog- indices. Logstash does not write them now.
     options:
       ignore_empty_list: True
       disable_action: False

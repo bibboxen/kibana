@@ -10,14 +10,14 @@ flowchart LR
     bibbox[Bibbox machines]
     syslog[Syslog senders]
     client[Web client]
-    traefik[Traefik<br>external, TLS]
+    traefik[Traefik<br>external, TLS,<br>basic authentication]
     cron[Cron job on the host]
 
     subgraph stack[Docker Compose stack, network app]
         logstash[logstash]
         elasticsearch[(elasticsearch)]
         kibana[kibana]
-        nginx[nginx<br>basic authentication]
+        nginx[nginx]
         curator[curator]
     end
 
@@ -39,7 +39,7 @@ Only `nginx` connects to the `frontend` network.
 
 | Service | Function |
 |---|---|
-| `nginx` | Reverse proxy for Kibana with basic authentication. Traefik sends the web traffic to it. |
+| `nginx` | Reverse proxy for Kibana. Traefik sends the web traffic to it and does the basic authentication. |
 | `kibana` | Web interface. It has no login of its own. |
 | `elasticsearch` | Stores the log data. |
 | `logstash` | Receives JSON lines on TCP port 28777 and syslog on port 28778 (TCP and UDP). |
@@ -47,12 +47,23 @@ Only `nginx` connects to the `frontend` network.
 
 ## Installation
 
-Create the users for the basic authentication before the first start:
+Traefik does the basic authentication. The `BASIC_AUTH_USERS` variable contains the users.
+Each user has the format `<user>:<hash>`. Put a comma between two users.
+
+Create the value for one user:
 
 ```sh
-htpasswd -c .htpasswd <user>
-chmod 644 .htpasswd
+htpasswd -nB <user>
 ```
+
+Put the value in `.env` on the server. Use single quotes, because the hash contains `$` characters:
+
+```sh
+BASIC_AUTH_USERS='<user>:$2y$05$...'
+```
+
+For the local stack, put the value in `.env.local`.
+Then add `--env-file .env --env-file .env.local` to each local `docker compose` command.
 
 Start the local stack:
 
