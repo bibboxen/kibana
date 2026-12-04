@@ -47,6 +47,7 @@ services:
       - ./.docker/data/elasticsearch:/usr/share/elasticsearch/data
     environment:
       discovery.type: single-node
+      cluster.max_shards_per_node: 2000
       # No login in Kibana. The basic authentication in nginx protects the site.
       xpack.security.enabled: "false"
       ES_JAVA_OPTS: -Xms1g -Xmx1g
@@ -80,3 +81,15 @@ services:
       # Keeps the field names of the old Logstash installation (for example "host" and "program").
       PIPELINE_ECS_COMPATIBILITY: disabled
       LS_JAVA_OPTS: -Xms512m -Xmx512m
+
+  # Deletes the log indices that are older than 30 days, then stops.
+  # "docker compose up" does not start it. A cron job on the host runs it. See README.md.
+  curator:
+    image: untergeek/curator:9.0.0
+    profiles:
+      - cron
+    networks:
+      - app
+    volumes:
+      - ./.docker/curator:/config:ro
+    command: --config /config/curator.yml /config/delete.yml

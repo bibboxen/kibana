@@ -1,0 +1,55 @@
+---
+# Deletes the log indices that are older than 30 days. The date in the index name gives the age.
+actions:
+  1:
+    action: delete_indices
+    description: >-
+      Delete FBS indices older than 30 days (based on index name).
+    options:
+      ignore_empty_list: True
+      disable_action: False
+    filters:
+    - filtertype: pattern
+      kind: prefix
+      value: fbs-
+    - filtertype: age
+      source: name
+      direction: older
+      timestring: '%Y.%m.%d'
+      unit: days
+      unit_count: 30
+  2:
+    action: delete_indices
+    description: >-
+      Delete bibbox indices older than 30 days (based on index name).
+      The prefix includes the bibbox-syslog- indices.
+    options:
+      ignore_empty_list: True
+      disable_action: False
+    filters:
+    - filtertype: pattern
+      kind: prefix
+      value: bibbox-
+    - filtertype: age
+      source: name
+      direction: older
+      timestring: '%Y.%m.%d'
+      unit: days
+      unit_count: 30
+  3:
+    action: delete_indices
+    description: >-
+      Delete SysLog indices older than 30 days (based on index name).
+    options:
+      ignore_empty_list: True
+      disable_action: False
+    filters:
+    - filtertype: pattern
+      kind: prefix
+      value: syslog-
+    - filtertype: age
+      source: name
+      direction: older
+      timestring: '%Y.%m.%d'
+      unit: days
+      unit_count: 30

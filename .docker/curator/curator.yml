@@ -1,0 +1,10 @@
+---
+elasticsearch:
+  client:
+    hosts: http://elasticsearch:9200
+    request_timeout: 30
+
+logging:
+  loglevel: INFO
+  logformat: default
+  blacklist: ['elastic_transport', 'urllib3']
