@@ -14,15 +14,14 @@ services:
       - app
       - frontend
     depends_on:
-      - phpfpm
+      - kibana
     volumes:
       - ./.docker/templates:/etc/nginx/templates:ro
       - ./.docker/nginx.conf:/etc/nginx/nginx.conf:ro
-      - .:/app
+      # Create the file with: htpasswd -c .htpasswd <user>
+      - ./.htpasswd:/etc/nginx/.htpasswd:ro
     environment:
-      NGINX_FPM_SERVICE: ${COMPOSE_PROJECT_NAME:?}-phpfpm-1:9000
-      NGINX_CRON_METRICS: ${COMPOSE_PROJECT_NAME:?}-phpfpm-1:9746
-      NGINX_WEB_ROOT: /app/web
+      NGINX_KIBANA_SERVICE: ${COMPOSE_PROJECT_NAME:?}-kibana-1:5601
       NGINX_PORT: 8080
       NGINX_MAX_BODY_SIZE: 5M
     labels:
@@ -37,3 +36,47 @@ services:
       # Cron-metrics protection.
       - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-metrics.rule=Host(`${COMPOSE_SERVER_DOMAIN:?}`) && PathPrefix(`/cron-metrics`) "
       - "traefik.http.routers.${COMPOSE_PROJECT_NAME:?}-metrics.middlewares=ITKMetricsAuth@file"
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:${ELASTIC_VERSION:?}
+    restart: unless-stopped
+    networks:
+      - app
+    volumes:
+      # The directory must be writable for UID 1000.
+      - ./.docker/data/elasticsearch:/usr/share/elasticsearch/data
+    environment:
+      discovery.type: single-node
+      # No login in Kibana. The basic authentication in nginx protects the site.
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms1g -Xmx1g
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:${ELASTIC_VERSION:?}
+    restart: unless-stopped
+    networks:
+      - app
+    depends_on:
+      - elasticsearch
+    environment:
+      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+      SERVER_PUBLICBASEURL: https://${COMPOSE_SERVER_DOMAIN:?}
+
+  logstash:
+    image: docker.elastic.co/logstash/logstash:${ELASTIC_VERSION:?}
+    restart: unless-stopped
+    networks:
+      - app
+    depends_on:
+      - elasticsearch
+    ports:
+      - "28777:28777"
+      - "28778:28778"
+      - "28778:28778/udp"
+    volumes:
+      - ./.docker/logstash/pipeline:/usr/share/logstash/pipeline:ro
+    environment:
+      XPACK_MONITORING_ENABLED: "false"
+      # Keeps the field names of the old Logstash installation (for example "host" and "program").
+      PIPELINE_ECS_COMPATIBILITY: disabled
+      LS_JAVA_OPTS: -Xms512m -Xmx512m
