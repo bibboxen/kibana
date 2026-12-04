@@ -103,3 +103,110 @@ Replace `/path/to/kibana` with the directory of this repository.
 The `-T` option is necessary, because cron has no terminal.
 
 To change the retention time, edit `unit_count` in `.docker/curator/delete.yml`.
+
+## Migration from Kibana 6.8.23
+
+The old installation uses Kibana 6.8.23. This stack uses Kibana 9.
+Kibana 6 exports saved objects as a `.json` file. Kibana 8 and later versions import only `.ndjson` files.
+Kibana imports a file only from the same major version or from the previous major version.
+Thus the saved objects (index patterns, searches, visualizations, and dashboards) must go through Kibana 7.17 and Kibana 8.19.
+
+```mermaid
+flowchart LR
+    k6[Kibana 6.8.23] -- export.json --> k7[Kibana 7.17<br>temporary]
+    k7 -- export.ndjson --> k8[Kibana 8.19<br>temporary]
+    k8 -- export.ndjson --> k9[Kibana 9<br>this stack]
+```
+
+The procedure does not move the log data. Curator deletes the log data after 30 days.
+Point the Bibbox machines to the new Logstash and keep the old installation for 30 days, if the old data is necessary.
+
+### 1. Export from Kibana 6.8.23
+
+1. Open the old Kibana.
+2. Go to **Management** > **Saved Objects**.
+3. Click **Export Everything**. A dialog shows the number of objects for each type.
+4. Keep all types selected and click **Export All**.
+5. Save the `export.json` file.
+
+### 2. Convert in Kibana 7.17
+
+Start a temporary Elasticsearch and Kibana on your computer:
+
+```sh
+docker network create migrate
+docker run -d --name es --network migrate -e discovery.type=single-node -e xpack.security.enabled=false \
+  docker.elastic.co/elasticsearch/elasticsearch:7.17.29
+docker run -d --name kb --network migrate -e ELASTICSEARCH_HOSTS=http://es:9200 \
+  docker.elastic.co/kibana/kibana:7.17.29
+```
+
+Wait until Kibana is ready. This command then shows `green`:
+
+```sh
+docker exec kb curl -s localhost:5601/api/status | jq .status.overall.state
+```
+
+Change `export.json` to the format of the import API and import it.
+The result must show 0 errors:
+
+```sh
+jq '{objects: map({id: ._id, type: ._type, attributes: ._source})}' export.json > import.json
+docker exec -i kb curl -s -X POST 'localhost:5601/api/kibana/dashboards/import?force=true' \
+  -H 'kbn-xsrf: x' -H 'Content-Type: application/json' --data-binary @- < import.json \
+  | jq '[.objects[] | select(.error)] | length'
+```
+
+Export the objects as `export-7.ndjson`:
+
+```sh
+docker exec kb curl -s -X POST localhost:5601/api/saved_objects/_export \
+  -H 'kbn-xsrf: x' -H 'Content-Type: application/json' \
+  -d '{"type":["index-pattern","search","visualization","dashboard"],"excludeExportDetails":true}' \
+  > export-7.ndjson
+```
+
+Remove the containers:
+
+```sh
+docker rm -f kb es
+```
+
+### 3. Convert in Kibana 8.19
+
+Start the two containers again with version `8.19.8` for the two images.
+Wait until Kibana is ready. This command then shows `available`:
+
+```sh
+docker exec kb curl -s localhost:5601/api/status | jq .status.overall.level
+```
+
+Import `export-7.ndjson`. The result must show `"success":true`:
+
+```sh
+docker cp export-7.ndjson kb:/tmp/in.ndjson
+docker exec kb curl -s -X POST localhost:5601/api/saved_objects/_import -H 'kbn-xsrf: x' -F file=@/tmp/in.ndjson
+```
+
+Export the objects as `export-8.ndjson` with the export command from step 2.
+
+Then remove the containers and the network:
+
+```sh
+docker rm -f kb es
+docker network rm migrate
+```
+
+### 4. Import into this stack
+
+1. Open the new Kibana.
+2. Go to **Stack Management** > **Saved Objects**.
+3. Click **Import** and select the `export-8.ndjson` file.
+4. Go to **Stack Management** > **Data Views**.
+5. Make sure that the data views agree with the indices of this stack: `fbs-*`, `bibbox-*`, and `syslog-*`.
+6. Open each dashboard and make sure that each visualization shows data.
+
+As an alternative to items 1 to 3, use the import command from step 3 with the name of the Kibana container of this stack.
+
+Kibana 8 removed some old visualization types and changed others.
+Make a visualization again in the new Kibana, if it shows an error after the import.
